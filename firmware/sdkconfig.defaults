@@ -27,6 +27,8 @@ CONFIG_LV_DISP_SPI_CS=15
 CONFIG_LV_DISP_PIN_DC=2
 # Panel reset is tied to the ESP32 EN pin: no reset GPIO, the driver sends a software reset
 CONFIG_LV_DISP_USE_RST=n
+# Plain on/off backlight: main.c switches it off after 30 s without a touch
+CONFIG_LV_DISP_BACKLIGHT_SWITCH=y
 CONFIG_LV_BACKLIGHT_ACTIVE_LVL=y
 CONFIG_LV_DISP_PIN_BCKL=27
 

@@ -5,6 +5,9 @@ firmware/managed_components/
 # Generated from sdkconfig.defaults on first build; change settings in sdkconfig.defaults
 firmware/sdkconfig
 firmware/sdkconfig.old
+# Wi-Fi credentials for the NVS image (see README); never commit these
+wifi.csv
+wifi-nvs.bin
 
 # Editors / OS
 .vscode/

@@ -234,7 +234,7 @@ int8_t ccs811_read_data(ccs811_data_t *data)
             ESP_LOGI(TAG, "Warming up... eCO2 still at 0 ppm (attempt %d)", log_counter);
         }
         data->valid = false;  // Mark as not ready for display
-        return -1;
+        return 1;
     }
 
     // Sanity check: CCS811 normal range is 400-8192 ppm

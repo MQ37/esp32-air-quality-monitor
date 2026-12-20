@@ -6,12 +6,16 @@
  *   - BME680: temperature + humidity (also used to compensate the gas sensors)
  *   - CCS811: eCO2
  *   - ENS160: TVOC
+ *
+ * If Wi-Fi credentials are stored in NVS, it also joins the network and serves
+ * the readings as JSON at GET /api/v1/state.
  */
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_netif.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lvgl.h"
@@ -20,16 +24,31 @@
 #include "bme680_driver.h"
 #include "ccs811_driver.h"
 #include "ens160_driver.h"
+#include "http_api.h"
 #include "i2c_bus.h"
 #include "lvgl_port.h"
 #include "pins.h"
 #include "ui_air_quality.h"
+#include "wifi_sta.h"
 
 #define LOOP_PERIOD_MS     10
 #define SENSOR_PERIOD_MS   5000
+#define WIFI_UI_PERIOD_MS  1000
+#define SCREEN_TIMEOUT_MS  30000  /* backlight off after 30 s without a touch */
 #define AVG_SAMPLES        5      /* 5 samples x 5 s = 25 s moving average */
 
+/* The screen timeout switches the backlight GPIO directly, which only works
+ * while the display driver uses it as a plain on/off pin (not PWM). */
+#if !CONFIG_LV_DISP_BACKLIGHT_SWITCH
+#error "Screen timeout needs CONFIG_LV_DISP_BACKLIGHT_SWITCH=y"
+#endif
+
 static const char *TAG = "MAIN";
+
+/* Set at boot; a sensor that failed to initialize is reported as "absent" */
+static bool s_bme_present;
+static bool s_ens_present;
+static bool s_ccs_present;
 
 static void init_nvs(void)
 {
@@ -46,22 +65,75 @@ static void init_sensors(void)
     i2c_bus_init();
     i2c_bus_scan();
 
-    if (bme680_init_sensor() != 0) {
+    s_bme_present = bme680_init_sensor() == 0;
+    if (!s_bme_present) {
         ESP_LOGE(TAG, "BME680 initialization failed!");
     } else {
         ESP_LOGI(TAG, "BME680 ready");
     }
 
-    if (ens160_init_sensor() != 0) {
+    s_ens_present = ens160_init_sensor() == 0;
+    if (!s_ens_present) {
         ESP_LOGE(TAG, "ENS160 initialization failed!");
     } else {
         ESP_LOGI(TAG, "ENS160 ready");
     }
 
-    if (ccs811_init_sensor() != 0) {
+    s_ccs_present = ccs811_init_sensor() == 0;
+    if (!s_ccs_present) {
         ESP_LOGE(TAG, "CCS811 initialization failed!");
     } else {
         ESP_LOGI(TAG, "CCS811 ready");
+    }
+}
+
+/* driver result: 0 = ok, 1 = warming up, -1 = error */
+static sensor_status_t sensor_status(bool present, int8_t result)
+{
+    if (!present) {
+        return SENSOR_ABSENT;
+    }
+    if (result == 0) {
+        return SENSOR_OK;
+    }
+    return (result == 1) ? SENSOR_WARMING : SENSOR_ERROR;
+}
+
+/* Switch the backlight off after SCREEN_TIMEOUT_MS without a touch and back
+ * on at the next touch. LVGL records the time of the last touch. */
+static void update_backlight(void)
+{
+    static bool on = true;
+    bool want_on = lv_disp_get_inactive_time(NULL) < SCREEN_TIMEOUT_MS;
+    if (want_on != on) {
+        on = want_on;
+        gpio_set_level(PIN_LCD_BACKLIGHT, on);
+        ESP_LOGI(TAG, "Screen %s", on ? "on (touch)" : "off (no touch)");
+    }
+}
+
+/* Refresh the on-screen Wi-Fi indicator when the state or IP changes */
+static void update_wifi_indicator(void)
+{
+    static wifi_sta_state_t shown_state = WIFI_STA_OFF;
+    static uint32_t shown_ip = 0;
+
+    wifi_sta_status_t wifi;
+    wifi_sta_get_status(&wifi);
+    if (wifi.state == shown_state && wifi.ip == shown_ip) {
+        return;
+    }
+    shown_state = wifi.state;
+    shown_ip = wifi.ip;
+
+    if (wifi.state == WIFI_STA_CONNECTED) {
+        char ip[16];
+        esp_ip4_addr_t addr = { .addr = wifi.ip };
+        ui_air_quality_set_wifi(esp_ip4addr_ntoa(&addr, ip, sizeof(ip)), true);
+    } else if (wifi.state == WIFI_STA_CONNECTING) {
+        ui_air_quality_set_wifi("...", false);
+    } else {
+        ui_air_quality_set_wifi(NULL, false);
     }
 }
 
@@ -77,7 +149,15 @@ void app_main(void)
     init_sensors();
 
     lvgl_port_init();
+    // The touch driver logs every sample at info level; keep the log readable
+    esp_log_level_set("XPT2046", ESP_LOG_WARN);
     ui_air_quality_init();
+
+    // Wi-Fi and the HTTP endpoint are optional: without stored credentials
+    // (or if either fails to start) the monitor works as a standalone display.
+    if (wifi_sta_start()) {
+        http_api_start();
+    }
     ESP_LOGI(TAG, "UI created, entering main loop");
 
     bme680_data_t bme_data = {0};
@@ -93,8 +173,16 @@ void app_main(void)
     uint8_t history_index = 0;
     uint8_t history_count = 0;
 
+    // Latest values for the HTTP endpoint
+    aq_snapshot_t snap = {0};
+
     while (1) {
         lv_timer_handler();
+        update_backlight();
+
+        if (loop_count % (WIFI_UI_PERIOD_MS / LOOP_PERIOD_MS) == 0) {
+            update_wifi_indicator();
+        }
 
         if (loop_count % (SENSOR_PERIOD_MS / LOOP_PERIOD_MS) == 0) {
             bool bme_ok = false;
@@ -179,6 +267,13 @@ void app_main(void)
 
                 ui_air_quality_update(temp_avg, humi_avg, eco2_avg, tvoc_avg);
 
+                snap.samples = history_count;
+                snap.temperature_c = temp_avg;
+                snap.humidity_pct = humi_avg;
+                snap.pressure_hpa = bme_data.pressure;
+                snap.eco2_ppm = eco2_avg;
+                snap.tvoc_ppb = tvoc_avg;
+
                 ESP_LOGI(TAG, "Avg over %u samples: %.1f C, %.1f %% | eCO2 %u ppm (CCS811) | TVOC %u ppb (ENS160)",
                          history_count, temp_avg, humi_avg, eco2_avg, tvoc_avg);
                 if (eco2_raw == 0) {
@@ -188,6 +283,16 @@ void app_main(void)
                     ESP_LOGW(TAG, "TVOC warming up (ENS160: %u ppb)", ens_data.tvoc);
                 }
             }
+
+            snap.bme680 = s_bme_present ? (bme_ok ? SENSOR_OK : SENSOR_ERROR) : SENSOR_ABSENT;
+            snap.ccs811 = sensor_status(s_ccs_present, ccs_result);
+            snap.ccs811_eco2_ppm = ccs_data.eco2;
+            snap.ccs811_tvoc_ppb = ccs_data.tvoc;
+            snap.ens160 = sensor_status(s_ens_present, ens_result);
+            snap.ens160_eco2_ppm = ens_data.eco2;
+            snap.ens160_tvoc_ppb = ens_data.tvoc;
+            snap.ens160_aqi = ens_data.aqi;
+            http_api_publish(&snap);
         }
         loop_count++;
 

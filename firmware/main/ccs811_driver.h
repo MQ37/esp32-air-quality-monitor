@@ -22,7 +22,8 @@ int8_t ccs811_init_sensor(void);
  * @brief Read sensor data from CCS811
  *
  * @param data Pointer to data structure to fill
- * @return 0 on success, -1 on failure
+ * @return 0 on success, 1 while the sensor still reports 0 ppm after
+ *         power-on (warming up), -1 on failure
  */
 int8_t ccs811_read_data(ccs811_data_t *data);
 

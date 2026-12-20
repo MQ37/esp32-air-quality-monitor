@@ -18,6 +18,8 @@ static lv_obj_t * label_humi_status;
 static lv_obj_t * label_eco2_status;
 static lv_obj_t * label_tvoc_status;
 
+static lv_obj_t * label_wifi;
+
 // Label thresholds. These are rough comfort/indoor-air rules of thumb, not
 // official standards; tweak them to taste.
 static const char* get_temp_status(float temp)
@@ -116,6 +118,27 @@ void ui_air_quality_init(void)
     create_card(grid_cont, "Humidity", "-- %", &label_humi_val, &label_humi_status, lv_color_hex(0x3498DB));
     create_card(grid_cont, "eCO2", "-- ppm", &label_eco2_val, &label_eco2_status, lv_color_hex(0x27AE60));
     create_card(grid_cont, "TVOC", "-- ppb", &label_tvoc_val, &label_tvoc_status, lv_color_hex(0x9B59B6));
+
+    // Wi-Fi indicator in the empty strip above the top-right card. Created
+    // last so it draws over the (transparent) grid container.
+    label_wifi = lv_label_create(scr);
+    lv_obj_align(label_wifi, LV_ALIGN_TOP_RIGHT, -6, 3);
+    lv_obj_add_flag(label_wifi, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ui_air_quality_set_wifi(const char * text, bool connected)
+{
+    if (!label_wifi) {
+        return;
+    }
+    if (text == NULL) {
+        lv_obj_add_flag(label_wifi, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_label_set_text_fmt(label_wifi, LV_SYMBOL_WIFI " %s", text);
+    lv_obj_set_style_text_color(label_wifi,
+                                connected ? lv_color_white() : lv_color_hex(0x707070), 0);
+    lv_obj_clear_flag(label_wifi, LV_OBJ_FLAG_HIDDEN);
 }
 
 void ui_air_quality_update(float temp, float humi, uint16_t eco2, uint16_t tvoc)
