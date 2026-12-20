@@ -92,6 +92,11 @@ static esp_err_t state_get(httpd_req_t *req)
     add_decimal(root, "humidity_pct", have_bme, s.humidity_pct);
     add_decimal(root, "pressure_hpa", have_bme, s.pressure_hpa);
     add_int(root, "eco2_ppm", s.eco2_ppm > 0, s.eco2_ppm);
+    if (s.eco2_source != NULL) {
+        cJSON_AddStringToObject(root, "eco2_source", s.eco2_source);
+    } else {
+        cJSON_AddNullToObject(root, "eco2_source");
+    }
     add_int(root, "tvoc_ppb", s.tvoc_ppb > 0, s.tvoc_ppb);
 
     /* Per-sensor status and the latest raw readings */

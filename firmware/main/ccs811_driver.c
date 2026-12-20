@@ -113,8 +113,18 @@ int8_t ccs811_init_sensor(void)
         return -1;
     }
 
-    // Set drive mode to 1 second measurements
+    // After a reset of only the ESP32 the CCS811 is still measuring. Writing
+    // the drive mode again restarts its algorithm, which then reads the
+    // current air as 400 ppm, so leave a running sensor alone.
     uint8_t meas_mode = CCS811_DRIVE_MODE_1SEC;
+    uint8_t current_mode;
+    if (ccs811_i2c_read(CCS811_MEAS_MODE, &current_mode, 1) == 0 &&
+        (current_mode & 0x70) == meas_mode) {
+        ESP_LOGI(TAG, "CCS811 already measuring (1-second mode), keeping it running");
+        return 0;
+    }
+
+    // Set drive mode to 1 second measurements
     if (ccs811_i2c_write(CCS811_MEAS_MODE, &meas_mode, 1) != 0) {
         ESP_LOGE(TAG, "Failed to set measurement mode");
         return -1;

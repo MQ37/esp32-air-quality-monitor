@@ -13,6 +13,7 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -195,6 +196,7 @@ void app_main(void)
     uint16_t tvoc_history[AVG_SAMPLES] = {0};
     uint8_t history_index = 0;
     uint8_t history_count = 0;
+    const char *eco2_avg_src = NULL;  /* sensor the eCO2 history came from */
 
     // Latest values for the HTTP endpoint
     aq_snapshot_t snap = { .temperature_offset_c = TEMP_OFFSET_C };
@@ -232,7 +234,7 @@ void app_main(void)
             // they are still shown if they look plausible.
             bool ens_warmup = (ens_result == 1);
 
-            // CCS811 -> eCO2
+            // CCS811 -> eCO2 when the ENS160 has none
             int8_t ccs_result = ccs811_read_data(&ccs_data);
             if (ccs_result == 0 && ccs_data.valid) {
                 ccs_ok = true;
@@ -246,9 +248,23 @@ void app_main(void)
                 // A value of 0 tells the UI "no data yet" and it shows "Warming".
                 uint16_t eco2_raw = 0;
                 uint16_t tvoc_raw = 0;
+                const char *eco2_src = NULL;
 
-                if (ccs_ok && ccs_data.eco2 > 0) {
+                // eCO2 comes from the ENS160. The CCS811 starts its scale over
+                // at 400 ppm whenever it restarts, whatever the air is like, so
+                // it is only used while the ENS160 has no reading.
+                if ((ens_ok || ens_warmup) && ens_data.eco2 > 0) {
+                    eco2_raw = ens_data.eco2;
+                    eco2_src = "ens160";
+                } else if (ccs_ok && ccs_data.eco2 > 0) {
                     eco2_raw = ccs_data.eco2;
+                    eco2_src = "ccs811";
+                }
+                // The two sensors' eCO2 values aren't comparable, so the
+                // average starts over when the source changes.
+                if (eco2_src != NULL && eco2_src != eco2_avg_src) {
+                    memset(eco2_history, 0, sizeof(eco2_history));
+                    eco2_avg_src = eco2_src;
                 }
                 if ((ens_ok || ens_warmup) && ens_data.tvoc > 0 && ens_data.tvoc <= 10000) {
                     tvoc_raw = ens_data.tvoc;
@@ -301,12 +317,14 @@ void app_main(void)
                 snap.bme680_temperature_c = bme_data.temperature;
                 snap.bme680_humidity_pct = bme_data.humidity;
                 snap.eco2_ppm = eco2_avg;
+                snap.eco2_source = eco2_avg ? eco2_avg_src : NULL;
                 snap.tvoc_ppb = tvoc_avg;
 
-                ESP_LOGI(TAG, "Avg over %u samples: %.1f C, %.1f %% | eCO2 %u ppm (CCS811) | TVOC %u ppb (ENS160)",
-                         history_count, temp_avg, humi_avg, eco2_avg, tvoc_avg);
+                ESP_LOGI(TAG, "Avg over %u samples: %.1f C, %.1f %% | eCO2 %u ppm (%s) | TVOC %u ppb (ENS160)",
+                         history_count, temp_avg, humi_avg, eco2_avg,
+                         eco2_avg ? eco2_avg_src : "none", tvoc_avg);
                 if (eco2_raw == 0) {
-                    ESP_LOGW(TAG, "eCO2 warming up (CCS811: %u ppm)", ccs_data.eco2);
+                    ESP_LOGW(TAG, "eCO2 warming up (ENS160: %u ppm, CCS811: %u ppm)", ens_data.eco2, ccs_data.eco2);
                 }
                 if (tvoc_raw == 0) {
                     ESP_LOGW(TAG, "TVOC warming up (ENS160: %u ppb)", ens_data.tvoc);

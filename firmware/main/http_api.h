@@ -28,9 +28,13 @@ typedef struct {
     float bme680_humidity_pct;
     float temperature_offset_c;  /* subtracted for the case's self-heating */
 
-    /* CCS811. eco2_ppm is the average shown on screen, 0 = no data yet. */
-    sensor_status_t ccs811;
+    /* eCO2 shown on screen: average from the ENS160, or from the CCS811 while
+     * the ENS160 has no reading. 0 = no data yet. */
     uint16_t eco2_ppm;
+    const char *eco2_source;  /* "ens160", "ccs811" or NULL */
+
+    /* CCS811 */
+    sensor_status_t ccs811;
     uint16_t ccs811_eco2_ppm; /* latest raw readings */
     uint16_t ccs811_tvoc_ppb;
 
