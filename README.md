@@ -42,15 +42,15 @@ I'm a software person, and the hardware side was the hard part for me. If you're
 
 **Four values, three sensor modules.** The BME680 module gives temperature and humidity, the CCS811 module gives eCO2 and the ENS160 module gives TVOC. The ENS160 board is a two-in-one: it also carries an AHT21 temperature and humidity chip, which the firmware doesn't read. The bill of materials below lists exactly what I bought.
 
-The screen switches off after 30 seconds without a touch; touch it anywhere to switch it back on. The sensors keep measuring while it's dark. The timeout is `SCREEN_TIMEOUT_MS` in [`main.c`](firmware/main/main.c).
-
 The sensors are read every 5 seconds, and each card shows the average of the last 5 readings (about 25 seconds). The label thresholds are rough rules of thumb I picked, not an official standard. They live in [`ui_air_quality.c`](firmware/main/ui_air_quality.c) if you want different ones.
+
+The screen switches off after 30 seconds without a touch; touch it anywhere to switch it back on. The sensors keep measuring while it's dark. The timeout is `SCREEN_TIMEOUT_MS` in [`main.c`](firmware/main/main.c).
 
 Before you trust the numbers:
 
 - **Warm-up.** The gas sensors need time after power-on. Until the CCS811 delivers its first reading, the eCO2 card shows **"Warming" / "Please wait"**. The ENS160 reports TVOC while it is still warming up, and the firmware shows those values, so treat the first readings as rough. The log reminds you that the CCS811 needs about 20 minutes and the ENS160 about an hour for full accuracy.
 - **eCO2 is an estimate.** The CCS811 doesn't measure CO2. It estimates an "equivalent CO2" from the gases it detects, and its lowest output is 400 ppm. So "400 ppm" means "clean air", not an exact measurement.
-- **Temperature reads high.** The ESP32 and the display backlight heat up the inside of the box, and the case has almost no airflow, so the temperature card shows noticeably more than the real room temperature (my photos show about 29 °C). The BME680's gas heater is switched off in the firmware so it doesn't add to this (see [`bme680_driver.c`](firmware/main/bme680_driver.c)). Treat the temperature as approximate. A better enclosure would fix most of it, see [the enclosure section](#the-enclosure).
+- **Temperature reads high.** The ESP32 (more so with Wi-Fi on) and the display backlight (while the screen is lit) heat up the inside of the box, and the case has almost no airflow, so the temperature card shows noticeably more than the real room temperature (my photos, taken with the screen on and without Wi-Fi, show about 29 °C). The BME680's gas heater is switched off in the firmware so it doesn't add to this (see [`bme680_driver.c`](firmware/main/bme680_driver.c)). Treat the temperature as approximate. A better enclosure would fix most of it, see [the enclosure section](#the-enclosure).
 - **Compensation.** Every reading, the BME680's temperature and humidity are passed to the CCS811 and ENS160 so they can correct their gas readings.
 
 **Why so many sensors?** Several of them overlap: the CCS811 and the ENS160 both report eCO2 and TVOC, and both the BME680 and the AHT21 measure temperature and humidity. I read that when a gas sensor is also used for temperature, its other readings get worse. So instead of working around that, I bought more sensors and gave each one a single job: the firmware takes temperature and humidity from the BME680, eCO2 from the CCS811 and TVOC from the ENS160.
