@@ -7,13 +7,13 @@ An ESP32 air-quality monitor for my desk: firmware, a 3D-printable enclosure and
 
 ![The finished monitor: a white printed case with a screen showing temperature, humidity, eCO2 and TVOC](docs/images/air-quality-monitor-front.jpg)
 
-It shows temperature, humidity, eCO2 and TVOC on the board's built-in 3.2" screen, and this repo has everything I used to build it.
+It shows temperature, humidity, eCO2 and TVOC on the board's built-in 3.2" screen. Optionally it joins your Wi-Fi and serves the readings as JSON, so Home Assistant can graph them. This repo has everything I used to build it.
 
 I'm a software person, and the hardware side was the hard part for me. If you're in the same spot, this README spells out the things I had to figure out.
 
 **Blog post:** [ESP32 - building an air-quality monitor with a coding agent](https://kopecky.io/blog/2026-09-28-esp32-air-quality-monitor/)
 
-> **Status: the cleaned-up firmware in this repo is untested on hardware.** I built this monitor and ran an earlier, messier version of the firmware on it. Then I tidied the code for this repo (LVGL from the component manager, shared I2C helper, one pins header, BME680 gas heater off, a fix to the eCO2/TVOC averaging). It compiles cleanly with ESP-IDF v5.5.2, but I'm traveling and can't flash the board right now, so this exact version hasn't run on it yet. If something breaks, please open an issue.
+> **Status:** firmware 0.2.0 from this repo runs on my monitor, built with ESP-IDF v5.5.2: sensors, display, Wi-Fi and the HTTP endpoint. Earlier I ran a messier version of the firmware; the code here is the tidied-up one (LVGL from the component manager, shared I2C helper, one pins header, BME680 gas heater off, a fix to the eCO2/TVOC averaging). If something breaks, please open an issue.
 
 ---
 
@@ -22,6 +22,7 @@ I'm a software person, and the hardware side was the hard part for me. If you're
 - [How it's wired](#how-its-wired)
 - [The enclosure](#the-enclosure)
 - [Build and flash the firmware](#build-and-flash-the-firmware)
+- [Wi-Fi and Home Assistant (optional)](#wi-fi-and-home-assistant-optional)
 - [Troubleshooting](#troubleshooting)
 - [How the firmware works](#how-the-firmware-works)
 - [Repo layout](#repo-layout)
@@ -40,6 +41,8 @@ I'm a software person, and the hardware side was the hard part for me. If you're
 | **TVOC** (ppb) | ENS160 | Excellent (< 100) · Good (100–200) · Fair (200–400) · Poor (400–600) · Very Poor (≥ 600) |
 
 **Four values, three sensor modules.** The BME680 module gives temperature and humidity, the CCS811 module gives eCO2 and the ENS160 module gives TVOC. The ENS160 board is a two-in-one: it also carries an AHT21 temperature and humidity chip, which the firmware doesn't read. The bill of materials below lists exactly what I bought.
+
+The screen switches off after 30 seconds without a touch; touch it anywhere to switch it back on. The sensors keep measuring while it's dark. The timeout is `SCREEN_TIMEOUT_MS` in [`main.c`](firmware/main/main.c).
 
 The sensors are read every 5 seconds, and each card shows the average of the last 5 readings (about 25 seconds). The label thresholds are rough rules of thumb I picked, not an official standard. They live in [`ui_air_quality.c`](firmware/main/ui_air_quality.c) if you want different ones.
 
@@ -171,6 +174,78 @@ If no port shows up, try another cable (some are charge-only) or install the dri
 
 Build settings live in [`firmware/sdkconfig.defaults`](firmware/sdkconfig.defaults). ESP-IDF creates `firmware/sdkconfig` from it on the first build and uses that file from then on, so after editing the defaults, delete `firmware/sdkconfig` and rebuild. For quick experiments, `idf.py menuconfig` edits `sdkconfig` directly.
 
+## Wi-Fi and Home Assistant (optional)
+
+Without Wi-Fi credentials the monitor is a standalone display, exactly as above. With them it joins a 2.4 GHz WPA2 network, shows a Wi-Fi symbol and its IP address in the top-right corner of the screen, and answers `GET /api/v1/state` on port 80. If the network goes away, it keeps measuring and retries in the background (after 1 s, then 2, 4, ... up to every 60 s).
+
+### Store the Wi-Fi credentials
+
+The credentials are not compiled into the firmware. You write them once into the board's NVS flash partition (offset `0x9000`), so the firmware image contains no secrets and later firmware updates (`write_flash "@flash_args"`) keep them.
+
+1. In `firmware/`, create `wifi.csv` with a text editor (not with `echo` or a heredoc, which would put the password in your shell history). `wifi.csv` is git-ignored:
+
+   ```csv
+   key,type,encoding,value
+   wifi,namespace,,
+   ssid,data,string,YOUR_SSID
+   password,data,string,YOUR_PASSWORD
+   ```
+
+   If the password contains a comma or a double quote, wrap the value in double quotes and double any quote inside it (normal CSV quoting).
+
+2. Turn it into a partition image and write it to the board:
+
+   ```sh
+   podman run --rm -v "$PWD":/project:Z -w /project docker.io/espressif/idf:v5.5.2 \
+     bash -c 'python $IDF_PATH/components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py generate wifi.csv wifi-nvs.bin 0x4000'
+   python -m esptool --chip esp32 -p /dev/ttyUSB0 write_flash 0x9000 wifi-nvs.bin
+   rm wifi.csv wifi-nvs.bin
+   ```
+
+   This replaces the whole NVS partition, which the firmware only uses for these two values (ESP-IDF recreates its own calibration data there by itself).
+
+3. The board resets. The serial log shows `WIFI: Connected, IP ...`, and the IP appears on the screen.
+
+To change the network, repeat the steps. To remove the credentials, erase the partition: `python -m esptool --chip esp32 -p /dev/ttyUSB0 erase_region 0x9000 0x4000`. `idf.py erase-flash` removes them too.
+
+### The JSON endpoint
+
+`curl http://DEVICE_IP/api/v1/state` returns:
+
+```json
+{
+  "firmware_version": "0.2.0",
+  "uptime_s": 51,
+  "samples_in_average": 5,
+  "temperature_c": 26.9,
+  "humidity_pct": 44.1,
+  "pressure_hpa": 968.2,
+  "eco2_ppm": 403,
+  "tvoc_ppb": 361,
+  "sensors": {
+    "bme680": { "status": "ok" },
+    "ccs811": { "status": "ok", "eco2_ppm": 400, "tvoc_ppb": 0 },
+    "ens160": { "status": "warming", "eco2_ppm": 824, "tvoc_ppb": 366, "aqi_uba": 3 }
+  },
+  "wifi": { "rssi_dbm": -51, "ip": "192.0.2.50" },
+  "free_heap_bytes": 164808
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `temperature_c`, `humidity_pct`, `eco2_ppm`, `tvoc_ppb` | The four values on the screen: averages of the last `samples_in_average` readings (up to 5, one every 5 s). `null` until there is a reading; eCO2 and TVOC stay `null` while the screen shows "Warming". |
+| `pressure_hpa` | Latest BME680 pressure reading (not shown on the screen). |
+| `sensors.*.status` | `ok`; `warming` (the sensor says its values aren't accurate yet: the CCS811 still reports 0 ppm, or the ENS160 is in its warm-up or initial start-up phase); `error` (the last read failed); `absent` (the sensor didn't initialize at boot). |
+| `sensors.ccs811.*`, `sensors.ens160.*` | Latest raw readings of both gas sensors, including the ones the screen doesn't use. `aqi_uba` is the ENS160's air quality index on the UBA scale, 1 (excellent) to 5 (unhealthy). |
+| `wifi.rssi_dbm` | Signal strength of the Wi-Fi connection. |
+
+It's the only URL. There are no write endpoints and no authentication, and it's plain HTTP, so keep the monitor on a network you trust. The server holds at most two connections: it drops the oldest one when a new client arrives and answers a request that stalls for 3 seconds with `408`.
+
+### Home Assistant
+
+Home Assistant polls the endpoint with its RESTful integration, no MQTT broker needed. A ready-to-paste configuration is in [docs/home-assistant.md](docs/home-assistant.md).
+
 ## Troubleshooting
 
 Most of these cost me time. The display ones are already fixed in this repo; they're here so you recognise them if you change the display settings or port this to another board (background in [docs/display-init.md](docs/display-init.md)).
@@ -188,15 +263,21 @@ Most of these cost me time. The display ones are already fixed in this repo; the
 | eCO2 or TVOC stays on "Warming" | Normal after power-on | The gas sensors need time. The log shows what they report while warming up. |
 | eCO2 always shows 400 ppm | Clean air | 400 ppm is the CCS811's lowest output. |
 | Touch is offset or mirrored (if you add a touch UI) | Calibration | Adjust `CONFIG_LV_TOUCH_*` in `sdkconfig.defaults`. |
+| Screen stays dark when touched, or never switches off | Touch not detected, or false touches | The log prints `Screen on (touch)` / `Screen off (no touch)`. Check the XPT2046 wiring and `CONFIG_LV_TOUCH_DETECT_PRESSURE`; the pressure threshold is `XPT2046_TOUCH_THRESHOLD` in `xpt2046.h`. |
 | Changes in `sdkconfig.defaults` seem ignored | Old `sdkconfig` | Delete `firmware/sdkconfig` and rebuild. |
+| No Wi-Fi symbol on the screen | No credentials stored | The log says `No Wi-Fi credentials in NVS`. See [Store the Wi-Fi credentials](#store-the-wi-fi-credentials). |
+| Wi-Fi symbol stays grey with `...` | Wrong password or SSID, 5 GHz-only network, or out of range | The log shows `Disconnected (reason N)`: 15 or 204 usually means a wrong password, 201 means the network wasn't found. The ESP32 only does 2.4 GHz. |
 
 ## How the firmware works
 
-Everything runs in one loop in `app_main`, with no tasks of its own:
+The sensors and the display run in one loop in `app_main`:
 
-1. **Start-up** ([`main.c`](firmware/main/main.c)): switch on the backlight, init NVS, start the I2C bus and scan it, and init the three sensor modules. Then init LVGL and the display ([`lvgl_port.c`](firmware/main/lvgl_port.c)) and draw the four cards ([`ui_air_quality.c`](firmware/main/ui_air_quality.c)).
-2. **Every 10 ms:** `lv_timer_handler()` lets LVGL redraw. A 10 ms `esp_timer` drives LVGL's clock.
-3. **Every 5 s:** trigger a BME680 measurement and read temperature and humidity, pass both to the CCS811 and ENS160 for compensation, then read TVOC from the ENS160 and eCO2 from the CCS811. Each value goes into a 5-slot ring buffer, and the cards show the averages. A gas value of 0 means "no data yet": it's left out of the average, and the card shows "Warming" until a real reading arrives.
+1. **Start-up** ([`main.c`](firmware/main/main.c)): switch on the backlight, init NVS, start the I2C bus and scan it, and init the three sensor modules. Then init LVGL and the display ([`lvgl_port.c`](firmware/main/lvgl_port.c)), draw the four cards ([`ui_air_quality.c`](firmware/main/ui_air_quality.c)), and start Wi-Fi and the HTTP server if credentials are stored.
+2. **Every 10 ms:** `lv_timer_handler()` lets LVGL redraw and read the touch controller. A 10 ms `esp_timer` drives LVGL's clock. The loop also switches the backlight off once LVGL has seen no touch for 30 s, and on again at the next touch.
+3. **Every 5 s:** trigger a BME680 measurement and read temperature and humidity, pass both to the CCS811 and ENS160 for compensation, then read TVOC from the ENS160 and eCO2 from the CCS811. Each value goes into a 5-slot ring buffer, and the cards show the averages. A gas value of 0 means "no data yet": it's left out of the average, and the card shows "Warming" until a real reading arrives. The loop then hands a copy of the latest values to the HTTP endpoint.
+4. **Every 1 s:** refresh the Wi-Fi indicator if the connection state changed.
+
+Wi-Fi ([`wifi_sta.c`](firmware/main/wifi_sta.c)) and the HTTP server ([`http_api.c`](firmware/main/http_api.c)) run in ESP-IDF's own tasks. They never touch the sensors or LVGL, so a missing or flaky network can't stall the display.
 
 The drivers are small:
 
@@ -205,7 +286,7 @@ The drivers are small:
 - [`ens160_driver.c`](firmware/main/ens160_driver.c) wraps ScioSense's official C driver (standard mode).
 - [`i2c_bus.c`](firmware/main/i2c_bus.c) has the register read/write helpers all three share.
 
-The display side uses a patched copy of [lvgl_esp32_drivers](https://github.com/lvgl/lvgl_esp32_drivers) (ST7789 + XPT2046 over SPI). Touch is registered with LVGL, but the current UI doesn't use it.
+The display side uses a patched copy of [lvgl_esp32_drivers](https://github.com/lvgl/lvgl_esp32_drivers) (ST7789 + XPT2046 over SPI). Touch is registered with LVGL; so far it is only used to wake the screen.
 
 ## Repo layout
 
@@ -220,7 +301,9 @@ The display side uses a patched copy of [lvgl_esp32_drivers](https://github.com/
 │   │   ├── ccs811_driver.c/.h     CCS811 driver
 │   │   ├── ens160_driver.c/.h     ENS160 wrapper
 │   │   ├── lvgl_port.c/.h         LVGL <-> display/touch glue
-│   │   ├── ui_air_quality.c/.h    the four-card screen
+│   │   ├── ui_air_quality.c/.h    the four-card screen + Wi-Fi indicator
+│   │   ├── wifi_sta.c/.h          Wi-Fi station, credentials from NVS, reconnect
+│   │   ├── http_api.c/.h          GET /api/v1/state (JSON)
 │   │   └── idf_component.yml      pulls LVGL 8.3.11 from the component registry
 │   ├── components/
 │   │   ├── lvgl_esp32_drivers/    display + touch drivers (patched, see THIRD_PARTY.md)
@@ -233,6 +316,7 @@ The display side uses a patched copy of [lvgl_esp32_drivers](https://github.com/
 ├── docs/
 │   ├── wiring.svg                 wiring diagram
 │   ├── display-init.md            ST7789P3 bring-up notes and init sequence
+│   ├── home-assistant.md          Home Assistant REST sensor configuration
 │   ├── images/                    photos
 │   └── social-preview.png         the repo's social card image
 ├── LICENSE                        MIT (firmware and docs)

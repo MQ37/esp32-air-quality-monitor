@@ -47,4 +47,4 @@ After that, every LVGL flush sets the window with `CASET` (0x2A) / `RASET` (0x2B
 
 ## Touch
 
-The XPT2046 touch controller shares the SPI bus (MOSI 13, MISO 12, CLK 14) with its own chip select (GPIO33) and an IRQ line on GPIO36. Calibration values are in `firmware/sdkconfig.defaults` (`CONFIG_LV_TOUCH_X_MIN` ... `CONFIG_LV_TOUCH_INVERT_Y`). The current UI does not use touch, but the input device is registered with LVGL.
+The XPT2046 touch controller shares the SPI bus (MOSI 13, MISO 12, CLK 14) with its own chip select (GPIO33) and an IRQ line on GPIO36. Calibration values are in `firmware/sdkconfig.defaults` (`CONFIG_LV_TOUCH_X_MIN` ... `CONFIG_LV_TOUCH_INVERT_Y`). The input device is registered with LVGL; the firmware only uses it to wake the screen after the 30-second backlight timeout.
