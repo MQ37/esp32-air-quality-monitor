@@ -13,7 +13,7 @@ I'm a software person, and the hardware side was the hard part for me. If you're
 
 **Blog post:** [ESP32 - building an air-quality monitor with a coding agent](https://kopecky.io/blog/2026-09-28-esp32-air-quality-monitor/)
 
-> **Status:** firmware 0.3.0 from this repo runs on my monitor, built with ESP-IDF v5.5.2: sensors, display, Wi-Fi and the HTTP endpoint. Earlier I ran a messier version of the firmware; the code here is the tidied-up one (LVGL from the component manager, shared I2C helper, one pins header, BME680 gas heater off, a fix to the eCO2/TVOC averaging). If something breaks, please open an issue.
+> **Status:** firmware 0.3.1 from this repo runs on my monitor, built with ESP-IDF v5.5.2: sensors, display, Wi-Fi and the HTTP endpoint. Earlier I ran a messier version of the firmware; the code here is the tidied-up one (LVGL from the component manager, shared I2C helper, one pins header, BME680 gas heater off, a fix to the eCO2/TVOC averaging). If something breaks, please open an issue.
 
 ---
 
@@ -214,7 +214,7 @@ To change the network, repeat the steps. To remove the credentials, erase the pa
 
 ```json
 {
-  "firmware_version": "0.3.0",
+  "firmware_version": "0.3.1",
   "uptime_s": 37,
   "samples_in_average": 5,
   "temperature_c": 20.2,
@@ -237,7 +237,7 @@ To change the network, repeat the steps. To remove the credentials, erase the pa
 | `temperature_c`, `humidity_pct`, `eco2_ppm`, `tvoc_ppb` | The four values on the screen: averages of the last `samples_in_average` readings (up to 5, one every 5 s). `null` until there is a reading; eCO2 and TVOC stay `null` while the screen shows "Warming". |
 | `pressure_hpa` | Latest BME680 pressure reading (not shown on the screen). |
 | `sensors.bme680.*` | Latest raw temperature and humidity inside the case, before the self-heating correction, and the offset in use. |
-| `sensors.*.status` | `ok`; `warming` (the sensor says its values aren't accurate yet: the CCS811 still reports 0 ppm, or the ENS160 is in its warm-up or initial start-up phase); `error` (the last read failed); `absent` (the sensor didn't initialize at boot). |
+| `sensors.*.status` | `ok`; `warming` (the sensor says its values aren't accurate yet: the CCS811 still reports 0 ppm, or the ENS160 is in its warm-up or initial start-up phase); `error` (the last read failed, or the ENS160 marked its output as invalid); `absent` (the sensor didn't initialize at boot). |
 | `sensors.ccs811.*`, `sensors.ens160.*` | Latest raw readings of both gas sensors, including the ones the screen doesn't use. `aqi_uba` is the ENS160's air quality index on the UBA scale, 1 (excellent) to 5 (unhealthy). |
 | `wifi.rssi_dbm` | Signal strength of the Wi-Fi connection. |
 

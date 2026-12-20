@@ -156,6 +156,13 @@ int8_t ens160_read_data(ens160_data_t *data)
         data->valid = true;
     }
 
+    // Validity flag 3 = invalid output: the values must not be used.
+    if (validity == 0x03) {
+        ESP_LOGW(TAG, "Sensor reports invalid output (status: 0x%02X)", status);
+        data->valid = false;
+        return -1;
+    }
+
     // Validity flag 1 = warm-up, 2 = initial start-up: data is readable but not
     // yet reliable. Both are reported as 1.
     if (validity == 0x01 || validity == 0x02) {
