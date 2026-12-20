@@ -66,6 +66,19 @@ rest:
         device_class: temperature
         unit_of_measurement: "°C"
         state_class: measurement
+      - name: "Air monitor eCO2 source"
+        unique_id: air_monitor_eco2_source
+        # ens160, or ccs811 while the ENS160 has no reading
+        value_template: "{{ value_json.eco2_source }}"
+        availability: "{{ value_json.eco2_source is not none }}"
+      - name: "Air monitor CCS811 eCO2"
+        unique_id: air_monitor_ccs811_eco2
+        # The CCS811's own estimate, for comparison. No device_class, so it
+        # isn't mistaken for the main eCO2 reading.
+        value_template: "{{ value_json.sensors.ccs811.eco2_ppm }}"
+        availability: "{{ value_json.sensors.ccs811.eco2_ppm is not none }}"
+        unit_of_measurement: "ppm"
+        state_class: measurement
       - name: "Air monitor CCS811 status"
         unique_id: air_monitor_ccs811_status
         value_template: "{{ value_json.sensors.ccs811.status }}"
@@ -93,4 +106,5 @@ Notes:
 
 - **Warm-up.** Right after power-on `eco2_ppm` and `tvoc_ppb` are `null`, so those sensors show as unavailable instead of 0. The `status` sensors say `warming` while the gas sensors report that they aren't accurate yet. See [What it measures](../README.md#what-it-measures) for how long that takes.
 - **eCO2 is an estimate**, not a real CO2 measurement, and the temperature is corrected for the warm case with a fixed offset. Both caveats from the README apply here too.
+- **eCO2 source.** Since firmware 0.4.0, eCO2 comes from the ENS160 instead of the CCS811, so the eCO2 history steps at the update. The two sensors' estimates differ, and the CCS811's starts over at 400 ppm after it restarts.
 - **Polling.** The sensors are read every 5 seconds and averaged over 25 seconds, so polling more often than every 10–30 seconds gains nothing.
