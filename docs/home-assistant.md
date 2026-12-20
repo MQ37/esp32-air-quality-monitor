@@ -57,6 +57,15 @@ rest:
         state_class: measurement
 
       # Diagnostics
+      - name: "Air monitor case temperature"
+        unique_id: air_monitor_case_temperature
+        # Raw BME680 reading before the self-heating correction; compare it
+        # with a thermometer to choose TEMP_OFFSET_C
+        value_template: "{{ value_json.sensors.bme680.temperature_c }}"
+        availability: "{{ value_json.sensors.bme680.temperature_c is not none }}"
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state_class: measurement
       - name: "Air monitor CCS811 status"
         unique_id: air_monitor_ccs811_status
         value_template: "{{ value_json.sensors.ccs811.status }}"
@@ -83,5 +92,5 @@ rest:
 Notes:
 
 - **Warm-up.** Right after power-on `eco2_ppm` and `tvoc_ppb` are `null`, so those sensors show as unavailable instead of 0. The `status` sensors say `warming` while the gas sensors report that they aren't accurate yet. See [What it measures](../README.md#what-it-measures) for how long that takes.
-- **eCO2 is an estimate**, not a real CO2 measurement, and temperature reads high inside the case. Both caveats from the README apply here too.
+- **eCO2 is an estimate**, not a real CO2 measurement, and the temperature is corrected for the warm case with a fixed offset. Both caveats from the README apply here too.
 - **Polling.** The sensors are read every 5 seconds and averaged over 25 seconds, so polling more often than every 10–30 seconds gains nothing.

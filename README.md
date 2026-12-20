@@ -13,7 +13,7 @@ I'm a software person, and the hardware side was the hard part for me. If you're
 
 **Blog post:** [ESP32 - building an air-quality monitor with a coding agent](https://kopecky.io/blog/2026-09-28-esp32-air-quality-monitor/)
 
-> **Status:** firmware 0.2.0 from this repo runs on my monitor, built with ESP-IDF v5.5.2: sensors, display, Wi-Fi and the HTTP endpoint. Earlier I ran a messier version of the firmware; the code here is the tidied-up one (LVGL from the component manager, shared I2C helper, one pins header, BME680 gas heater off, a fix to the eCO2/TVOC averaging). If something breaks, please open an issue.
+> **Status:** firmware 0.3.0 from this repo runs on my monitor, built with ESP-IDF v5.5.2: sensors, display, Wi-Fi and the HTTP endpoint. Earlier I ran a messier version of the firmware; the code here is the tidied-up one (LVGL from the component manager, shared I2C helper, one pins header, BME680 gas heater off, a fix to the eCO2/TVOC averaging). If something breaks, please open an issue.
 
 ---
 
@@ -50,7 +50,7 @@ Before you trust the numbers:
 
 - **Warm-up.** The gas sensors need time after power-on. Until the CCS811 delivers its first reading, the eCO2 card shows **"Warming" / "Please wait"**. The ENS160 reports TVOC while it is still warming up, and the firmware shows those values, so treat the first readings as rough. The log reminds you that the CCS811 needs about 20 minutes and the ENS160 about an hour for full accuracy.
 - **eCO2 is an estimate.** The CCS811 doesn't measure CO2. It estimates an "equivalent CO2" from the gases it detects, and its lowest output is 400 ppm. So "400 ppm" means "clean air", not an exact measurement.
-- **Temperature reads high.** The ESP32 (more so with Wi-Fi on) and the display backlight (while the screen is lit) heat up the inside of the box, and the case has almost no airflow, so the temperature card shows noticeably more than the real room temperature (my photos, taken with the screen on and without Wi-Fi, show about 29 °C). The BME680's gas heater is switched off in the firmware so it doesn't add to this (see [`bme680_driver.c`](firmware/main/bme680_driver.c)). Treat the temperature as approximate. A better enclosure would fix most of it, see [the enclosure section](#the-enclosure).
+- **Temperature is corrected for the warm case.** The ESP32 (more so with Wi-Fi on) and the display backlight (while the screen is lit) heat up the inside of the box, and the case has almost no airflow, so the BME680 reads several degrees above the room (my photos show about 29 °C; they're from an older firmware without the correction). The firmware subtracts a fixed offset, `TEMP_OFFSET_C` in [`main.c`](firmware/main/main.c). I measured 6.4 °C on my monitor: it read 26.5 °C next to a mercury thermometer showing 20.1 °C, with Wi-Fi on and the screen mostly off. Humidity is recalculated for the corrected temperature, because the warm air in the case holds the same amount of water as the room but has a lower relative humidity. Your unit, room and screen use will differ, so check yours against a thermometer: the JSON endpoint shows the raw reading next to the offset (`sensors.bme680`), and the offset is raw minus true. A longer time with the screen on makes the case warmer and the corrected value read high. The humidity correction is computed, not checked against a hygrometer. The BME680's gas heater is switched off in the firmware so it doesn't add heat (see [`bme680_driver.c`](firmware/main/bme680_driver.c)). A better enclosure would remove most of the need for the offset, see [the enclosure section](#the-enclosure).
 - **Compensation.** Every reading, the BME680's temperature and humidity are passed to the CCS811 and ENS160 so they can correct their gas readings.
 
 **Why so many sensors?** Several of them overlap: the CCS811 and the ENS160 both report eCO2 and TVOC, and both the BME680 and the AHT21 measure temperature and humidity. I read that when a gas sensor is also used for temperature, its other readings get worse. So instead of working around that, I bought more sensors and gave each one a single job: the firmware takes temperature and humidity from the BME680, eCO2 from the CCS811 and TVOC from the ENS160.
@@ -214,21 +214,21 @@ To change the network, repeat the steps. To remove the credentials, erase the pa
 
 ```json
 {
-  "firmware_version": "0.2.0",
-  "uptime_s": 51,
+  "firmware_version": "0.3.0",
+  "uptime_s": 37,
   "samples_in_average": 5,
-  "temperature_c": 26.9,
-  "humidity_pct": 44.1,
-  "pressure_hpa": 968.2,
+  "temperature_c": 20.2,
+  "humidity_pct": 59.5,
+  "pressure_hpa": 968.5,
   "eco2_ppm": 403,
-  "tvoc_ppb": 361,
+  "tvoc_ppb": 163,
   "sensors": {
-    "bme680": { "status": "ok" },
-    "ccs811": { "status": "ok", "eco2_ppm": 400, "tvoc_ppb": 0 },
-    "ens160": { "status": "warming", "eco2_ppm": 824, "tvoc_ppb": 366, "aqi_uba": 3 }
+    "bme680": { "status": "ok", "temperature_c": 26.6, "humidity_pct": 40.4, "temperature_offset_c": 6.4 },
+    "ccs811": { "status": "ok", "eco2_ppm": 402, "tvoc_ppb": 0 },
+    "ens160": { "status": "warming", "eco2_ppm": 628, "tvoc_ppb": 151, "aqi_uba": 2 }
   },
-  "wifi": { "rssi_dbm": -51, "ip": "192.0.2.50" },
-  "free_heap_bytes": 164808
+  "wifi": { "rssi_dbm": -47, "ip": "192.0.2.50" },
+  "free_heap_bytes": 163912
 }
 ```
 
@@ -236,6 +236,7 @@ To change the network, repeat the steps. To remove the credentials, erase the pa
 | --- | --- |
 | `temperature_c`, `humidity_pct`, `eco2_ppm`, `tvoc_ppb` | The four values on the screen: averages of the last `samples_in_average` readings (up to 5, one every 5 s). `null` until there is a reading; eCO2 and TVOC stay `null` while the screen shows "Warming". |
 | `pressure_hpa` | Latest BME680 pressure reading (not shown on the screen). |
+| `sensors.bme680.*` | Latest raw temperature and humidity inside the case, before the self-heating correction, and the offset in use. |
 | `sensors.*.status` | `ok`; `warming` (the sensor says its values aren't accurate yet: the CCS811 still reports 0 ppm, or the ENS160 is in its warm-up or initial start-up phase); `error` (the last read failed); `absent` (the sensor didn't initialize at boot). |
 | `sensors.ccs811.*`, `sensors.ens160.*` | Latest raw readings of both gas sensors, including the ones the screen doesn't use. `aqi_uba` is the ENS160's air quality index on the UBA scale, 1 (excellent) to 5 (unhealthy). |
 | `wifi.rssi_dbm` | Signal strength of the Wi-Fi connection. |
@@ -274,7 +275,7 @@ The sensors and the display run in one loop in `app_main`:
 
 1. **Start-up** ([`main.c`](firmware/main/main.c)): switch on the backlight, init NVS, start the I2C bus and scan it, and init the three sensor modules. Then init LVGL and the display ([`lvgl_port.c`](firmware/main/lvgl_port.c)), draw the four cards ([`ui_air_quality.c`](firmware/main/ui_air_quality.c)), and start Wi-Fi and the HTTP server if credentials are stored.
 2. **Every 10 ms:** `lv_timer_handler()` lets LVGL redraw and read the touch controller. A 10 ms `esp_timer` drives LVGL's clock. The loop also switches the backlight off once LVGL has seen no touch for 30 s, and on again at the next touch.
-3. **Every 5 s:** trigger a BME680 measurement and read temperature and humidity, pass both to the CCS811 and ENS160 for compensation, then read TVOC from the ENS160 and eCO2 from the CCS811. Each value goes into a 5-slot ring buffer, and the cards show the averages. A gas value of 0 means "no data yet": it's left out of the average, and the card shows "Warming" until a real reading arrives. The loop then hands a copy of the latest values to the HTTP endpoint.
+3. **Every 5 s:** trigger a BME680 measurement and read temperature and humidity, pass both to the CCS811 and ENS160 for compensation, then read TVOC from the ENS160 and eCO2 from the CCS811. Temperature and humidity are corrected for the warm case. Each value goes into a 5-slot ring buffer, and the cards show the averages. A gas value of 0 means "no data yet": it's left out of the average, and the card shows "Warming" until a real reading arrives. The loop then hands a copy of the latest values to the HTTP endpoint.
 4. **Every 1 s:** refresh the Wi-Fi indicator if the connection state changed.
 
 Wi-Fi ([`wifi_sta.c`](firmware/main/wifi_sta.c)) and the HTTP server ([`http_api.c`](firmware/main/http_api.c)) run in ESP-IDF's own tasks. They never touch the sensors or LVGL, so a missing or flaky network can't stall the display.
