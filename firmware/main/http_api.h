@@ -24,6 +24,9 @@ typedef struct {
     float temperature_c;
     float humidity_pct;
     float pressure_hpa;       /* latest reading */
+    float bme680_temperature_c;  /* latest raw reading inside the case */
+    float bme680_humidity_pct;
+    float temperature_offset_c;  /* subtracted for the case's self-heating */
 
     /* CCS811. eco2_ppm is the average shown on screen, 0 = no data yet. */
     sensor_status_t ccs811;

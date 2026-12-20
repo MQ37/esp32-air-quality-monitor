@@ -10,6 +10,7 @@
  * If Wi-Fi credentials are stored in NVS, it also joins the network and serves
  * the readings as JSON at GET /api/v1/state.
  */
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -36,6 +37,12 @@
 #define WIFI_UI_PERIOD_MS  1000
 #define SCREEN_TIMEOUT_MS  30000  /* backlight off after 30 s without a touch */
 #define AVG_SAMPLES        5      /* 5 samples x 5 s = 25 s moving average */
+
+/* The ESP32 and the backlight warm the closed case, so the BME680 reads high.
+ * This is subtracted from its temperature before display. Measured on my
+ * monitor against a mercury thermometer (26.5 vs 20.1 C, screen mostly off,
+ * Wi-Fi on); set it to 0 to see the raw reading and calibrate your own. */
+#define TEMP_OFFSET_C      6.4f
 
 /* The screen timeout switches the backlight GPIO directly, which only works
  * while the display driver uses it as a plain on/off pin (not PWM). */
@@ -85,6 +92,22 @@ static void init_sensors(void)
     } else {
         ESP_LOGI(TAG, "CCS811 ready");
     }
+}
+
+/* Saturation vapour pressure over water in hPa (Magnus formula) */
+static float saturation_vp(float temp_c)
+{
+    return 6.112f * expf(17.62f * temp_c / (243.12f + temp_c));
+}
+
+/* Turn the reading inside the warm case into room values. The air in the case
+ * holds the same amount of water as the room air, so the relative humidity is
+ * recomputed for the lower room temperature. */
+static void room_conditions(float case_temp, float case_humi, float *room_temp, float *room_humi)
+{
+    *room_temp = case_temp - TEMP_OFFSET_C;
+    float humi = case_humi * saturation_vp(case_temp) / saturation_vp(*room_temp);
+    *room_humi = (humi > 100.0f) ? 100.0f : humi;
 }
 
 /* driver result: 0 = ok, 1 = warming up, -1 = error */
@@ -174,7 +197,7 @@ void app_main(void)
     uint8_t history_count = 0;
 
     // Latest values for the HTTP endpoint
-    aq_snapshot_t snap = {0};
+    aq_snapshot_t snap = { .temperature_offset_c = TEMP_OFFSET_C };
 
     while (1) {
         lv_timer_handler();
@@ -190,7 +213,8 @@ void app_main(void)
             bool ccs_ok = false;
 
             // BME680: temperature & humidity, then pass them on as
-            // compensation data to both gas sensors
+            // compensation data to both gas sensors. The gas sensors sit in
+            // the same warm case, so they get the uncorrected values.
             if (bme680_trigger_measurement() == 0) {
                 if (bme680_read_data(&bme_data) == 0 && bme_data.valid) {
                     bme_ok = true;
@@ -230,8 +254,11 @@ void app_main(void)
                     tvoc_raw = ens_data.tvoc;
                 }
 
-                temp_history[history_index] = bme_data.temperature;
-                humi_history[history_index] = bme_data.humidity;
+                float room_temp;
+                float room_humi;
+                room_conditions(bme_data.temperature, bme_data.humidity, &room_temp, &room_humi);
+                temp_history[history_index] = room_temp;
+                humi_history[history_index] = room_humi;
                 eco2_history[history_index] = eco2_raw;
                 tvoc_history[history_index] = tvoc_raw;
                 history_index = (history_index + 1) % AVG_SAMPLES;
@@ -271,6 +298,8 @@ void app_main(void)
                 snap.temperature_c = temp_avg;
                 snap.humidity_pct = humi_avg;
                 snap.pressure_hpa = bme_data.pressure;
+                snap.bme680_temperature_c = bme_data.temperature;
+                snap.bme680_humidity_pct = bme_data.humidity;
                 snap.eco2_ppm = eco2_avg;
                 snap.tvoc_ppb = tvoc_avg;
 

@@ -98,6 +98,9 @@ static esp_err_t state_get(httpd_req_t *req)
     cJSON *sensors = cJSON_AddObjectToObject(root, "sensors");
     cJSON *bme = cJSON_AddObjectToObject(sensors, "bme680");
     cJSON_AddStringToObject(bme, "status", status_name(s.bme680));
+    add_decimal(bme, "temperature_c", have_bme, s.bme680_temperature_c);
+    add_decimal(bme, "humidity_pct", have_bme, s.bme680_humidity_pct);
+    cJSON_AddNumberToObject(bme, "temperature_offset_c", round((double)s.temperature_offset_c * 10.0) / 10.0);
 
     bool ccs_read = s.ccs811 == SENSOR_OK || s.ccs811 == SENSOR_WARMING;
     cJSON *ccs = cJSON_AddObjectToObject(sensors, "ccs811");
