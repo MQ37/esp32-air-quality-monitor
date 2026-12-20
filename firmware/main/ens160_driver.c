@@ -71,8 +71,18 @@ int8_t ens160_init_sensor(void)
     g_ens160.io.wait = ens160_wait_cb;
     g_ens160.io.config = &g_i2c_config;
 
-    // Reset to IDLE and read part ID + firmware version
-    Result result = Ens16x_Init(&g_ens160);
+    // Reset to IDLE and read part ID + firmware version. After the ESP32 is
+    // reset over USB (the sensor stays powered), this has been seen to fail
+    // once with an I2C error, so try a few times.
+    Result result = RESULT_IO_ERROR;
+    for (int attempt = 1; attempt <= 3; attempt++) {
+        result = Ens16x_Init(&g_ens160);
+        if (result == RESULT_OK) {
+            break;
+        }
+        ESP_LOGW(TAG, "ENS160 init attempt %d failed with result: %d", attempt, result);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
 
     if (result != RESULT_OK) {
         ESP_LOGE(TAG, "ENS160 initialization failed with result: %d", result);
